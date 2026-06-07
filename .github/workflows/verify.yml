@@ -1,0 +1,47 @@
+name: Nightly verification
+
+on:
+  schedule:
+    - cron: '0 6 * * *'  # 6am UTC daily
+  workflow_dispatch:       # manual trigger
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install websockets
+        run: pip install websockets==11.0.3
+
+      - name: Verify REST endpoints
+        run: bash scripts/verify_endpoints.sh
+
+      - name: Verify WebSocket channels
+        run: bash scripts/verify_ws_channels.sh
+
+      - name: Verify crypto-price endpoint (canonical for 5m/15m)
+        run: bash scripts/verify_crypto_price.sh
+
+      - name: Verify price-to-beat endpoint (legacy daily)
+        run: bash scripts/verify_price_to_beat.sh
+
+      - name: Open issue on failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `❌ Verification failed @ ${new Date().toISOString().slice(0,10)}`,
+              body: `Nightly verification of Polymarket V2 endpoints failed. See the [run log](${context.payload.repository.actions_url}) for details.\n\nThis is a strong signal that Polymarket has shipped a breaking change. Please investigate and update the docs.`,
+              labels: ['verification-failure'],
+            });

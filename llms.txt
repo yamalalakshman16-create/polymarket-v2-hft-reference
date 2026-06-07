@@ -1,0 +1,208 @@
+# Polymarket V2 HFT Reference — llms.txt
+
+> Master index for LLM agents. Each entry below is a one-line summary of a doc file in this repo, with a `path:line` link for retrieval. Read this file first.
+
+## The five primary documents
+
+- [docs/v2_rest_endpoints.md](docs/v2_rest_endpoints.md) — Every REST endpoint on Gamma, Data, CLOB, Bridge, Relayer, with full schemas, auth, rate limits, and live curl-verified response examples. ~3700 lines.
+- [docs/v2_websockets.md](docs/v2_websockets.md) — All four WebSocket channels (Market, User, Sports, RTDS) with full subscribe formats, message types, and the Chainlink tick → market window mapping. ~1300 lines.
+- [docs/price_to_beat.md](docs/price_to_beat.md) — The canonical `crypto-price` endpoint for 5m/15m crypto strike (openPrice) and close (closePrice), plus the legacy `price-to-beat` endpoint for daily/weekly markets. ~300 lines.
+- [docs/historical_trades.md](docs/historical_trades.md) — How to fetch a user's trade history post-V2 (V1 subgraphs are dead; use on-chain `eth_getLogs` on CTF Exchange V2). ~580 lines.
+- [docs/migration_v1_to_v2.md](docs/migration_v1_to_v2.md) — The complete V1→V2 changelog: contracts, collateral, EIP-712, order struct, builder program, fees, SDK packages, error recovery.
+
+## The seven things you must know
+
+1. **Production URL:** `https://clob.polymarket.com` (V2 since April 28, 2026; V1 is gone).
+2. **SDK:** `pip install py-clob-client-v2` (NOT `py-clob-client` — that one only works against V1).
+3. **Constructor:** Use `ClobClient(host=..., chain_id=137, ...)` — note the V2 SDK still uses `chain_id`, NOT `chain` as the docs claim.
+4. **Collateral:** pUSD at `0xC011a7E12a19f7B1f670d46F03B03B03f3342E82DFB` (NOT USDC.e).
+5. **Auth headers:** L1 (EIP-712) and L2 (HMAC) unchanged. POLY_BUILDER_* headers REMOVED — use `builderCode` field on order.
+6. **5m/15m crypto strike:** `GET https://polymarket.com/api/crypto/crypto-price?symbol=BTC&eventStartTime=<ISO>&endDate=<ISO>&variant=fiveminute` — returns `openPrice` (strike) and `closePrice` from Chainlink data streams. NOT the `price-to-beat` REST endpoint.
+7. **Historical trades:** Use `eth_getLogs` on `0xE111180000d2663C0091e4f400237545B87B996B` (CTF Exchange V2) and `0xe2222d279d744050d28e00520010520000310F59` (Neg Risk V2), filter on `OrderFilled` event topic `0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee` from V2 genesis block 84,902,353.
+
+## API base URLs
+
+| API | Base URL | Auth |
+|---|---|---|
+| CLOB (V2) | `https://clob.polymarket.com` | L2 for trading, none for market data |
+| Gamma | `https://gamma-api.polymarket.com` | none (public) |
+| Data | `https://data-api.polymarket.com` | none for public, owner-scoped for private |
+| Bridge | `https://bridge.polymarket.com` | Fun.xyz proxy |
+| Relayer | `https://relayer-v2.polymarket.com` | builder or relayer |
+| Crypto-price (frontend) | `https://polymarket.com/api/crypto/crypto-price` | none (canonical for 5m/15m crypto) |
+| Equity price-to-beat (frontend) | `https://polymarket.com/api/equity/price-to-beat/{slug}` | none (legacy, daily/weekly markets) |
+| WebSocket Market | `wss://ws-subscriptions-clob.polymarket.com/ws/market` | L2 for user channel, none for market data |
+| WebSocket RTDS | `wss://ws-live-data.polymarket.com` | none |
+| WebSocket User | `wss://ws-subscriptions-clob.polymarket.com/ws/user` | L2 required |
+| WebSocket Sports | `wss://sports-ws.polymarket.com` | none |
+
+## Common params
+
+| Param | Type | Used in |
+|---|---|---|
+| `token_id` | string | CLOB market data — replaces V1's `token` |
+| `condition_id` | string | Gamma, Data, Relayer |
+| `limit` | int | Most list endpoints. CLOB books max 100 (keyset 100 per page) |
+| `offset` | int | Data API (max 1000) |
+| `after_cursor` / `next_cursor` | string | New keyset pagination (Gamma `/markets/keyset`, `/events/keyset`) |
+| `closed` | bool | Gamma `/markets` (default `false` since Apr 9, 2026) |
+| `eventStartTime` / `endDate` | ISO 8601 UTC | Crypto-price endpoint |
+| `variant` | string | Crypto-price endpoint: `fiveminute` or `fifteen` |
+
+## Verifying you're on V2
+
+```bash
+curl -s 'https://clob.polymarket.com/version'
+# Should return: "2.x.x" or similar
+```
+
+If `/version` returns 404, you're talking to a cached V1 host. Use the canonical production URL.
+
+## Schema differences V1 → V2 (most important)
+
+| Field | V1 | V2 |
+|---|---|---|
+| Order nonce | required | REMOVED — replaced by `timestamp` (ms) |
+| Order feeRateBps | signed into order | REMOVED — set at match time |
+| Order taker | required (or zero) | REMOVED |
+| Order expiration | in signed struct | in POST body only |
+| Order timestamp | not present | ms since epoch |
+| Order metadata | not present | bytes32 |
+| Order builder | not present | bytes32 (zero unless using builder code) |
+| EIP-712 domain version | "1" | "2" (Exchange only) |
+| Builder auth | POLY_BUILDER_* HMAC headers | `builderCode` bytes32 in order |
+| Collateral | USDC.e | pUSD |
+| V2 contract | — | `0xE111180000d2663C0091e4f400237545B87B996B` |
+| V2 NegRisk contract | — | `0xe2222d279d744050d28e00520010520000310F59` |
+
+## Quick command cheatsheet
+
+```bash
+# Server time
+curl -s 'https://clob.polymarket.com/time'
+
+# Health
+curl -s 'https://clob.polymarket.com/ok'
+curl -s 'https://clob.polymarket.com/version'
+
+# Orderbook
+curl -s 'https://clob.polymarket.com/book?token_id=98022490269692409998126496127597032490334070080325855126491859374983463996227'
+
+# Midpoint
+curl -s 'https://clob.polymarket.com/midpoint?token_id=98022490269692409998126496127597032490334070080325855126491859374983463996227'
+
+# Tick size
+curl -s 'https://clob.polymarket.com/tick-size?token_id=98022490269692409998126496127597032490334070080325855126491859374983463996227'
+
+# Market metadata
+curl -s 'https://gamma-api.polymarket.com/markets/slug/btc-updown-5m-1780790700'
+
+# Active markets with keyset pagination
+curl -s 'https://gamma-api.polymarket.com/markets/keyset?limit=100&closed=false'
+
+# User's trades (capped at 3000)
+curl -s 'https://data-api.polymarket.com/trades?user=0xWALLET&limit=500'
+
+# Crypto-price (canonical for 5m/15m crypto strike)
+curl -s 'https://polymarket.com/api/crypto/crypto-price?symbol=BTC&eventStartTime=2026-06-07T01:00:00.000Z&endDate=2026-06-07T01:05:00.000Z&variant=fiveminute'
+
+# WebSocket subscribe (Market Channel)
+# Send: {"assets_ids": ["98022490269692409998126496127597032490334070080325855126491859374983463996227"], "type": "market", "custom_feature_enabled": true}
+
+# WebSocket subscribe (RTDS Chainlink)
+# Send: {"action":"subscribe","subscriptions":[{"topic":"crypto_prices_chainlink","type":"*","filters":"{\"symbol\":\"btcusd\"}"}]}
+```
+
+## Python snippets
+
+### Watch a 5m BTC market from strike to resolution
+
+See `examples/btc_5m_bot.py` in the repo.
+
+### Fetch the strike for a 5m BTC market
+
+```python
+import time
+from datetime import datetime, timezone
+import aiohttp
+
+async def get_strike(symbol: str, window_ts: int, window_seconds: int = 300) -> dict:
+    """Fetch openPrice (strike) and closePrice from the canonical crypto-price endpoint."""
+    variant = "fiveminute" if window_seconds == 300 else "fifteen"
+    start_iso = datetime.fromtimestamp(window_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    end_iso = datetime.fromtimestamp(window_ts + window_seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    params = {"symbol": symbol, "eventStartTime": start_iso, "endDate": end_iso, "variant": variant}
+    async with aiohttp.ClientSession() as s:
+        async with s.get("https://polymarket.com/api/crypto/crypto-price", params=params,
+                        headers={"User-Agent": "Mozilla/5.0"}) as r:
+            return await r.json()
+# r["openPrice"] is the strike; r["closePrice"] is null until window ends
+```
+
+### Get historical trades via on-chain logs
+
+See `examples/historical_trades.py` in the repo.
+
+### Place a limit order (V2)
+
+```python
+from py_clob_client_v2.client import ClobClient
+from py_clob_client_v2.clob_types import OrderArgs, OrderType, Side
+
+clob = ClobClient(
+    host="https://clob.polymarket.com",
+    chain_id=137,
+    key="0xYOUR_PRIVATE_KEY",  # L1 auth
+    signature_type=1,           # 1 = email/Magic wallet, 2 = browser wallet
+)
+
+# Create order
+order_args = OrderArgs(
+    token_id="98022490269692409998126496127597032490334070080325855126491859374983463996227",
+    price=0.55,
+    size=10,
+    side=Side.BUY,
+    expiration=0,
+)
+signed_order = clob.create_order(order_args)
+result = clob.post_order(signed_order, OrderType.GTC)
+print(result)
+```
+
+## Verification dates
+
+- Research conducted: **June 6-7, 2026**
+- V2 SDK version verified: `py-clob-client-v2==1.0.1`
+- All endpoints tested with live HTTP/WS calls
+- 25/25 documented endpoints return expected status
+
+## Files in this repo
+
+```
+.
+├── README.md                       # Quick start + critical facts
+├── llms.txt                        # This file — master LLM index
+├── docs/
+│   ├── v2_rest_endpoints.md        # Every REST endpoint (3700 lines)
+│   ├── v2_websockets.md            # Every WebSocket channel (1300 lines)
+│   ├── price_to_beat.md            # crypto-price (canonical) + price-to-beat (legacy)
+│   ├── historical_trades.md        # On-chain trade history
+│   └── migration_v1_to_v2.md       # V1→V2 changes
+├── examples/
+│   ├── btc_5m_bot.py               # End-to-end 5m BTC sniper
+│   ├── rtds_chainlink_subscriber.py # RTDS Chainlink ticker
+│   ├── historical_trades.py        # On-chain trade fetcher
+│   └── websocket_market_data.py    # Market Channel WebSocket
+├── scripts/
+│   ├── verify_endpoints.sh         # Re-run all endpoint verifications
+│   ├── verify_ws_channels.sh       # Re-run all WebSocket verifications
+│   ├── verify_crypto_price.sh      # crypto-price endpoint (canonical for 5m/15m)
+│   └── verify_price_to_beat.sh     # price-to-beat endpoint (legacy daily)
+└── .github/
+    └── workflows/
+        └── verify.yml              # Nightly verification cron
+```
+
+## About
+
+This reference was built for serious HFT bot developers and for LLM coding agents that need to write code against Polymarket V2. The repo owner runs the poly-sniper-bot project; this reference is the public, versioned, verifiable documentation.
