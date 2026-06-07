@@ -45,3 +45,30 @@ jobs:
               body: `Nightly verification of Polymarket V2 endpoints failed. See the [run log](${context.payload.repository.actions_url}) for details.\n\nThis is a strong signal that Polymarket has shipped a breaking change. Please investigate and update the docs.`,
               labels: ['verification-failure'],
             });
+
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Timing test takes ~30 min (5 windows × 6 min each). Run weekly, not daily.
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 0'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install aiohttp
+        run: pip install aiohttp
+
+      - name: Run timing test
+        run: python tests/timing_crypto_price.py 2>&1 | tail -40
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: timing-results
+          path: /tmp/crypto_price_timing.json

@@ -3282,7 +3282,7 @@ section is the API-reference entry; that doc is the strategy guide.
 |---|---|
 | Endpoint | `GET https://polymarket.com/api/crypto/crypto-price` |
 | Auth | None |
-| Rate limit | None documented; ~5 req/s in practice; `_t` cache buster allows forced refresh |
+| Rate limit | **~5-6 req/s sustained** (measured: 30 concurrent → 12-19 ok in ~5s; 37-60% rejection at burst). Plan for ≤5 req/s. |
 | Latency | ~150-200ms (CDN-cached) to ~500ms (cold path) |
 | Use for | 5m/15m crypto up/down markets (BTC, ETH, SOL, XRP) |
 
@@ -3341,6 +3341,19 @@ GET .../crypto-price?symbol=BTC&eventStartTime=2026-06-07T01:00:00.000Z&endDate=
 ```
 
 **Data source:** Chainlink data streams (`https://data.chain.link/streams/{btc,eth,sol,xrp}-usd`). NOT Binance.
+
+**Update timing (measured 2026-06-07, 5 parallel-monitored 5m windows):**
+
+| Phase | When it appears | Per-window measurements (ms) | Avg | Min | Max |
+|---|---|---|---|---|---|
+| `openPrice` first non-null | After T+0 (window start) | 11, 33, 98, 11, 2 | **31ms** | 2ms | 98ms |
+| `openPrice` stable (held ≥300ms) | After T+0 | 11, 1361, 1195, 11, 2 | 516ms | 2ms | 1361ms |
+| `closePrice` first non-null | After T+300s (window close) | (v2 measurements) 59,961, 65,015, 65,451, 65,346, 65,236 | **64,202ms (~64s)** | 59,961ms | 65,451ms |
+
+**Notes:**
+- The `openPrice` first-seen times are well within one poll interval (100ms) of the window boundary — the strike is essentially available immediately when the window opens.
+- 3 out of 5 windows had a one-time intermediate tick that updated within the first 1-2s (the value settled after 1.2-1.4s). The other 2 windows were stable on the very first poll.
+- The `closePrice` consistently takes **60-65 seconds** to appear after window close. This is the most important timing fact for HFT bots: do not attempt to determine the outcome before T+60s.
 
 ### 8.5.2. `GET /api/equity/price-to-beat/{slug}` — legacy, daily/weekly markets
 

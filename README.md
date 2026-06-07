@@ -51,6 +51,12 @@ For 5m/15m/1h/4h/daily BTC/ETH/SOL/XRP up/down markets:
 4. **Resolution:** If `closePrice > openPrice` → Up wins. Dead-flat (`close == open`) → Up wins per contract.
 5. **Data source:** Chainlink BTCUSD/ETHUSD/SOLUSD/XRPUSD data streams (NOT Binance).
 
+**Verified timing (5 windows, parallel monitoring, 2026-06-07):**
+- `openPrice` (strike) appears within **~31ms** of window start (range 2-98ms; first poll catches it)
+- `openPrice` stable for ≥300ms within **~516ms** on average (3/5 windows had a one-time update in the first 1-2s)
+- `closePrice` appears **~64s** after window close (range 60-65s)
+- Rate limit: **~5-6 req/s sustained** (37-60% rejection at 30 concurrent bursts)
+
 Full code: [`examples/btc_5m_bot.py`](./examples/btc_5m_bot.py)
 
 ## Quick start

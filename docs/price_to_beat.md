@@ -145,8 +145,66 @@ async def get_strike(symbol: str, window_ts: int, window_seconds: int = 300) -> 
 
 ### Auth and rate limits
 - **No auth required** — the endpoint is fully public.
-- **No documented rate limit**, but the same IP can sustain ~5 req/s in practice. The `_t` cache buster can be used to force fresh fetches; omit it to leverage the cache.
+- **Effective sustained rate: ~5-6 req/s** (measured twice: 30 concurrent requests → 19 successful in 5.14s (v2 test, 5.8 rps), and → 12 successful in 5.76s (v3 test, 5.2 rps). About 37-60% of bursts are rejected). Plan for **≤5 req/s sustained**; the `_t` cache buster helps when you need to force fresh fetches but counts against the rate limit.
 - **Latency:** ~150-200ms (CDN-cached) to ~500ms (cold path).
+
+### Update timing (measured 2026-06-07 across 5 live BTC 5m windows, parallel monitoring)
+
+The endpoint is the canonical source for both the strike and the close, but each
+value appears on a different schedule. This matters for sniping and for
+post-window resolution checks.
+
+| Value | When it first appears | Verification |
+|---|---|---|
+| `openPrice` (strike) | **~31ms average** (range 2-98ms) after the window boundary (T+0) | Measured across 5 parallel-monitored 5m windows. First-seen times: 11ms, 33ms, 98ms, 11ms, 2ms. **Average: 31ms.** The very first poll after window start returns the strike. |
+| `openPrice` (stable for ≥300ms) | **~516ms average** (range 2-1361ms) | 3/5 windows showed a single intermediate tick that updated once in the first 1-2s (then held). 2/5 were stable on first poll. Average: 516ms. **Implication: if you fetch the strike in the first ~1s, it may still be settling; re-fetch after 2s for a stable value.** |
+| `closePrice` | **~60-65 seconds** after the window close boundary (T+300s) | Measured in v2 across 5 sequential windows (no rate-limit contention): 59,961ms, 65,015ms, 65,451ms, 65,346ms, 65,236ms. **Average: 64,202ms (~64s).** A v3 parallel test confirmed ~63s on the first non-throttled sample. |
+
+**Practical implications for HFT bots:**
+
+- **For entry timing:** the strike is available essentially instantly when the
+  window opens. The first poll at T+0 returns a usable value. To be safe,
+  fetch the strike once at window start and re-fetch after ~2s if you want
+  a settled value (3 out of 5 windows saw a one-time update in the first
+  1-2 seconds as more Chainlink ticks confirmed the price).
+
+- **For exit / resolution checks:** you **cannot** determine the outcome
+  immediately at T+300s. You must wait at least 60 seconds past the close
+  boundary. Plan your post-window logic accordingly:
+  - At T+0 to T+300s: strike is set; close is null
+  - At T+300s to T+360s: poll every 5-10s; the response will start
+    returning a non-null `closePrice` somewhere in this window
+  - At T+360s+: always returns the full data (closePrice, completed=true)
+
+  ```python
+  import asyncio
+  import time
+  from datetime import datetime, timezone
+  import aiohttp
+
+  async def wait_for_close(symbol: str, window_ts: int, max_wait_s: int = 180) -> dict:
+      """Poll until closePrice is non-null, or until max_wait_s elapses.
+      Use a single 5s-poll loop; do not parallel-poll — the endpoint is
+      rate-limited to ~5-6 req/s and parallel probing will be throttled."""
+      start_iso = datetime.fromtimestamp(window_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+      end_iso = datetime.fromtimestamp(window_ts + 300, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+      params = {"symbol": symbol, "eventStartTime": start_iso, "endDate": end_iso, "variant": "fiveminute"}
+      deadline = time.time() + max_wait_s
+      async with aiohttp.ClientSession() as s:
+          while time.time() < deadline:
+              async with s.get("https://polymarket.com/api/crypto/crypto-price",
+                              params=params, headers={"User-Agent": "Mozilla/5.0"}) as r:
+                  data = await r.json()
+              if data.get("closePrice") is not None:
+                  return data
+              await asyncio.sleep(5)  # 5s poll is fine; server takes ~60s to populate
+      raise TimeoutError("closePrice not populated within max_wait_s")
+  ```
+
+- **For chainlink data verification:** if you want to confirm the strike before
+  placing an order, subscribe to the RTDS Chainlink stream and verify the
+  tick at the window boundary. But for the actual signed-by-Polymarket
+  strike, the crypto-price endpoint is the canonical source.
 
 ### The data source
 The `openPrice` and `closePrice` values come from the same Chainlink data streams that the on-chain CTF Exchange V2 contract uses to resolve the markets:

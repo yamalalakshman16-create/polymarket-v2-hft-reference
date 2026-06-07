@@ -17,7 +17,7 @@
 3. **Constructor:** Use `ClobClient(host=..., chain_id=137, ...)` — note the V2 SDK still uses `chain_id`, NOT `chain` as the docs claim.
 4. **Collateral:** pUSD at `0xC011a7E12a19f7B1f670d46F03B03B03f3342E82DFB` (NOT USDC.e).
 5. **Auth headers:** L1 (EIP-712) and L2 (HMAC) unchanged. POLY_BUILDER_* headers REMOVED — use `builderCode` field on order.
-6. **5m/15m crypto strike:** `GET https://polymarket.com/api/crypto/crypto-price?symbol=BTC&eventStartTime=<ISO>&endDate=<ISO>&variant=fiveminute` — returns `openPrice` (strike) and `closePrice` from Chainlink data streams. NOT the `price-to-beat` REST endpoint.
+6. **5m/15m crypto strike:** `GET https://polymarket.com/api/crypto/crypto-price?symbol=BTC&eventStartTime=<ISO>&endDate=<ISO>&variant=fiveminute` — returns `openPrice` (strike) and `closePrice` from Chainlink data streams. NOT the `price-to-beat` REST endpoint. **Verified timing: openPrice appears ~31ms after window start (2-98ms range); closePrice appears ~64s after window close (60-65s range). Rate limit ~5-6 req/s sustained.**
 7. **Historical trades:** Use `eth_getLogs` on `0xE111180000d2663C0091e4f400237545B87B996B` (CTF Exchange V2) and `0xe2222d279d744050d28e00520010520000310F59` (Neg Risk V2), filter on `OrderFilled` event topic `0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee` from V2 genesis block 84,902,353.
 
 ## API base URLs

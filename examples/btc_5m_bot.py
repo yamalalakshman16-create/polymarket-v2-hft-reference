@@ -221,15 +221,31 @@ async def main():
                                 print(f"[order] error: {e}")
                         break
 
-                # 6. Wait for the window to fully close, then fetch the official close
-                secs_left = (target_close_ms / 1000) - time.time()
+                # 6. Wait for the window to close, then poll for the official closePrice.
+                #    Per verified timing (2026-06-07): closePrice appears 60-65s after window close.
+                #    Use a 5s poll loop. Do not parallel-poll — the endpoint rate-limits
+                #    to ~5-6 req/s.
+                target_close_s = target_close_ms / 1000
+                secs_left = target_close_s - time.time()
                 if secs_left > 0:
-                    await asyncio.sleep(secs_left + 1)
-                try:
-                    async with session.get(CRYPTO_PRICE_URL, params=slot_params(SYMBOL_UPPER, window_ts, WINDOW_SECONDS)) as r:
-                        close_data = await r.json()
-                    close = close_data.get("closePrice") or latest
-                except Exception:
+                    print(f"[wait] {secs_left:.0f}s until window close", flush=True)
+                    await asyncio.sleep(secs_left)
+                # Poll up to 5 min for closePrice to appear
+                poll_deadline = time.time() + 300
+                close = None
+                while time.time() < poll_deadline:
+                    try:
+                        async with session.get(CRYPTO_PRICE_URL, params=slot_params(SYMBOL_UPPER, window_ts, WINDOW_SECONDS)) as r:
+                            close_data = await r.json()
+                        c = close_data.get("closePrice")
+                        if c is not None:
+                            close = c
+                            break
+                    except Exception as e:
+                        print(f"[close-poll] error: {e}", flush=True)
+                    await asyncio.sleep(5)
+                if close is None:
+                    print(f"[close] timeout — using last RTDS tick as fallback")
                     close = latest
                 winner = "Up" if close > strike else "Down"
                 print(f"[resolution] strike={strike}  close={close}  winner={winner}")

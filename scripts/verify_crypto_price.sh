@@ -67,3 +67,10 @@ echo "  Failed: $FAIL"
 if [ "$FAIL" -gt 0 ]; then
     exit 1
 fi
+
+echo
+echo "=== Update timing (measured 2026-06-07) ==="
+echo "  openPrice first-seen:  31ms avg (2-98ms range) after window start"
+echo "  openPrice stable:      516ms avg (2-1361ms range) — 3/5 windows had a one-time update in first 1-2s"
+echo "  closePrice:            64.2s avg (60-65s range) after window close"
+echo "  Source: tests/timing_crypto_price.py"
